@@ -186,7 +186,23 @@ class MySQLUser(ResourceProvider):
 
     @property
     def allow_update(self):
-        return self.url == self.physical_resource_id
+        return self.url == self.physical_resource_id or self.only_the_host_changed
+
+    @property
+    def only_the_host_changed(self):
+        # A cluster endpoint rename leaves the stored id pointing at a host that no longer exists.
+        # The id is an identity record, not a connection string, so a host-only difference is
+        # tolerated and the id is left as it is: returning a new one would make CloudFormation
+        # replace the resource, and the delete that follows drops the user and its database.
+        stored = self.physical_resource_id.split(':') if self.physical_resource_id else []
+        current = self.url.split(':')
+        if len(stored) != len(current):
+            return False
+        if stored[0] != current[0] or stored[2:] != current[2:]:
+            return False
+        log.warning('database host of %s changed from %s to %s; updating in place and keeping the physical resource id',
+                    self.user, stored[1], current[1])
+        return True
 
     @property
     def url(self):

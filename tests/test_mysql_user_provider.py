@@ -3,7 +3,7 @@ import uuid
 import mysql.connector
 import boto3
 import logging
-from mysql_user_provider import handler, request_schema
+from mysql_user_provider import MySQLUser, handler, request_schema
 
 logging.basicConfig(level=logging.INFO)
 
@@ -274,3 +274,39 @@ def test_password_parameter_use(database_port):
             ssm.delete_parameter(Name=dbowner_password_name)
         except ssm.exceptions.ParameterNotFound:
             pass
+
+
+def allow_update_for(stored_physical_resource_id, with_database=True, user='appuser'):
+    provider = MySQLUser()
+    event = Event('Update', user, stored_physical_resource_id, port=3306, with_database=with_database)
+    provider.set_request(event, {})
+    return provider.allow_update
+
+
+def test_allow_update_when_only_the_host_changed():
+    assert allow_update_for('mysql:old-cluster.example.com:3306:mysql:appuser:appuser')
+
+
+def test_allow_update_keeps_the_physical_resource_id_when_the_host_changed():
+    stored = 'mysql:old-cluster.example.com:3306:mysql:appuser:appuser'
+    provider = MySQLUser()
+    event = Event('Update', 'appuser', stored, port=3306, with_database=True)
+    provider.set_request(event, {})
+    assert provider.allow_update
+    assert provider.physical_resource_id == stored
+
+
+def test_refuse_update_when_the_user_changed():
+    assert not allow_update_for('mysql:localhost:3306:mysql:other:other')
+
+
+def test_refuse_update_when_the_database_changed():
+    assert not allow_update_for('mysql:localhost:3306:other:appuser:appuser')
+
+
+def test_refuse_update_when_the_port_changed():
+    assert not allow_update_for('mysql:localhost:3307:mysql:appuser:appuser')
+
+
+def test_refuse_update_when_the_id_is_malformed():
+    assert not allow_update_for('could-not-create')
